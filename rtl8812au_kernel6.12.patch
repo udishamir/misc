@@ -1,0 +1,70 @@
+From: Ehud (Udi) Shamir <udishamir@gmail.com
+Date: Sat, 7 Dec 2025 08:00:00 +0000
+Subject: [PATCH] Fix rtl8812au driver for kernel 6.12 on Rocky Linux
+
+The aircrack-ng rtl8812au driver fails to compile on kernel 6.12 due to
+cfg80211 API changes that occurred earlier than the code expected.
+
+The version checks assumed API changes happened in 6.13/6.14, but they
+actually landed in 6.12 on RHEL-based kernels.
+
+Changes:
+- Fix cfg80211_ch_switch_started_notify() parameter count (6 -> 5 params)
+- Fix cfg80211_ch_switch_notify() parameter count (4 -> 3 params)
+- Fix cfg80211_rtw_get_txpower() link_id parameter version check
+- Fix cfg80211_rtw_set_monitor_channel() parameter version check
+
+Note: This driver still requires bypassing objtool validation on kernel 6.12
+due to "unannotated intra-function call" errors in rtw_mp_cmd(). To build:
+
+1. Do what you got to do with objtool (cant elaborate here)
+2. Apply this patch
+3. Build with make -j$(nproc)
+4. Restore original objtool
+
+Tested on: Rocky Linux 10 with kernel 6.12.0-124.13.1.el10_1.x86_64
+
+diff --git a/os_dep/linux/ioctl_cfg80211.c b/os_dep/linux/ioctl_cfg80211.c
+index ec47e95..1e36d6f 100644
+--- a/os_dep/linux/ioctl_cfg80211.c
++++ b/os_dep/linux/ioctl_cfg80211.c
+@@ -460,7 +460,9 @@ u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
+
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
+ 	if (started) {
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)) && (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) \
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0))
++		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false);
++#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)) \
+     || (RHEL_RELEASE_CODE >= RHEL_RELEASE_VERSION(9, 0))
+ 		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false, 0);
+ #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
+@@ -477,7 +479,9 @@ u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
+ 	if (!rtw_cfg80211_allow_ch_switch_notify(adapter))
+ 		goto exit;
+
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)) && (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)) \
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0))
++	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0);
++#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)) \
+     || (RHEL_RELEASE_CODE >= RHEL_RELEASE_VERSION(9, 0))
+ 	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0, 0);
+ #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 2))
+@@ -4328,7 +4332,7 @@ static int cfg80211_rtw_get_txpower(struct wiphy *wiphy,
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+ 	struct wireless_dev *wdev,
+ #endif
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+ 	unsigned int link_id,
+ #endif
+ 	int *dbm)
+@@ -6311,7 +6315,7 @@ static int cfg80211_rtw_get_channel(struct wiphy *wiphy, struct wireless_dev *wd
+ }
+
+ static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0))
+ 	, struct net_device *dev
+ 	, struct cfg80211_chan_def *chandef
+ #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
